@@ -15,7 +15,7 @@ from pathlib import Path
 
 GB = 1024 ** 3
 
-DEFAULTS = {"x": 80, "y": 80, "interval_ms": 2000, "compact": False}
+DEFAULTS = {"x": 80, "y": 80, "interval_ms": 2000, "compact": False, "tray_percent": True}
 
 # Per-user local-socket name used to enforce a single running instance.
 SINGLETON_NAME = "gpu-monitor-singleton-v1"
@@ -123,11 +123,17 @@ def main() -> int:
         cfg["compact"] = compact
         save_config(cfg)
 
+    def on_tray_percent(enabled: bool) -> None:
+        cfg["tray_percent"] = enabled
+        save_config(cfg)
+
     w = MonitorWidget(
         interval_ms=int(cfg["interval_ms"]),
         on_move=on_move,
         compact=bool(cfg.get("compact", False)),
         on_compact=on_compact,
+        tray_percent=bool(cfg.get("tray_percent", True)),
+        on_tray_percent=on_tray_percent,
     )
     w.move(int(cfg["x"]), int(cfg["y"]))
     w.show()

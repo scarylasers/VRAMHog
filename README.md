@@ -18,6 +18,11 @@ AnimateDiff, Ollama, etc. compete for VRAM.
 - **Compact view:** a slim ~400×50 strip showing just the util + VRAM bars for
   each GPU, inline. Toggle by double-clicking the widget or via the tray menu
   ("Compact view"); the choice is remembered.
+- **Live % on the tray icon:** the system-tray icon shows the busiest GPU's
+  utilization as a color-coded number (updates every tick); the tooltip lists
+  each GPU. Toggle via the tray menu ("Show GPU% on tray icon"). On Windows 11,
+  drag the icon from the tray overflow (the `^`) onto the taskbar to keep it
+  always visible.
 
 ## How it works (Windows specifics)
 

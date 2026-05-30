@@ -217,14 +217,44 @@ def make_icon() -> QIcon:
     return QIcon(pix)
 
 
+def render_util_icon(pct: int) -> QIcon:
+    """Render a utilization percentage as a tray icon (color-coded number)."""
+    pct = max(0, min(100, int(pct)))
+    pix = QPixmap(64, 64)
+    pix.fill(Qt.transparent)
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setRenderHint(QPainter.TextAntialiasing)
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(19, 21, 26, 210))  # dark rounded backing for contrast
+    p.drawRoundedRect(1, 1, 62, 62, 16, 16)
+    txt = str(pct)
+    f = QFont("Segoe UI")
+    f.setBold(True)
+    f.setPixelSize(38 if len(txt) < 3 else 30)  # shrink for "100"
+    p.setFont(f)
+    p.setPen(QColor(_bar_color(pct / 100.0)))
+    p.drawText(pix.rect(), Qt.AlignCenter, txt)
+    p.end()
+    return QIcon(pix)
+
+
 class MonitorWidget(QWidget):
     def __init__(
-        self, interval_ms: int, on_move=None, compact: bool = False, on_compact=None
+        self,
+        interval_ms: int,
+        on_move=None,
+        compact: bool = False,
+        on_compact=None,
+        tray_percent: bool = True,
+        on_tray_percent=None,
     ) -> None:
         super().__init__()
         self._on_move = on_move
         self._on_compact = on_compact
+        self._on_tray_percent = on_tray_percent
         self.compact = compact
+        self.tray_percent = tray_percent
         self._drag_offset: QPoint | None = None
 
         self.setWindowFlags(
@@ -319,12 +349,16 @@ class MonitorWidget(QWidget):
         act_show = QAction("Restore", self)
         self.act_compact = QAction("Compact view", self, checkable=True)
         self.act_compact.setChecked(self.compact)
+        self.act_tray_pct = QAction("Show GPU% on tray icon", self, checkable=True)
+        self.act_tray_pct.setChecked(self.tray_percent)
         act_quit = QAction("Quit", self)
         act_show.triggered.connect(self.restore)
         self.act_compact.toggled.connect(self.set_compact)
+        self.act_tray_pct.toggled.connect(self.set_tray_percent)
         act_quit.triggered.connect(QApplication.quit)
         menu.addAction(act_show)
         menu.addAction(self.act_compact)
+        menu.addAction(self.act_tray_pct)
         menu.addSeparator()
         menu.addAction(act_quit)
         self.tray.setContextMenu(menu)
@@ -374,6 +408,8 @@ class MonitorWidget(QWidget):
         self.tray.setToolTip(
             "GPU Monitor — " + "  ".join(f"GPU{g.index} {g.util_pct}%" for g in gpus)
         )
+        if self.tray_percent:
+            self.tray.setIcon(render_util_icon(hottest))
         self.adjustSize()
 
     def set_compact(self, compact: bool, save: bool = True) -> None:
@@ -395,6 +431,18 @@ class MonitorWidget(QWidget):
         self.adjustSize()
         if save and self._on_compact:
             self._on_compact(self.compact)
+
+    def set_tray_percent(self, enabled: bool, save: bool = True) -> None:
+        """Toggle rendering live GPU%% as the tray icon vs the plain app icon."""
+        self.tray_percent = bool(enabled)
+        if not self.tray_percent:
+            self.tray.setIcon(make_icon())
+        if self.act_tray_pct.isChecked() != self.tray_percent:
+            self.act_tray_pct.blockSignals(True)
+            self.act_tray_pct.setChecked(self.tray_percent)
+            self.act_tray_pct.blockSignals(False)
+        if save and self._on_tray_percent:
+            self._on_tray_percent(self.tray_percent)
 
     def hide_to_tray(self) -> None:
         self.hide()
