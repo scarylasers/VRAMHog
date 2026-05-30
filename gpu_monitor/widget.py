@@ -1,0 +1,302 @@
+"""Frameless, always-on-top GPU monitor widget (PySide6)."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import Qt, QTimer, QPoint
+from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPixmap
+from PySide6.QtWidgets import (
+    QApplication,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QMenu,
+    QPushButton,
+    QSystemTrayIcon,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .gpu_reader import GpuReader, GpuSummary
+from .gpu_map import build_luid_map
+from .process_reader import ProcessReader
+from .process_labeler import ProcessLabeler
+
+GB = 1024 ** 3
+TOP_N = 3  # processes shown per GPU
+
+# Dark palette
+BG = "#13151a"
+CARD_BG = "#1c1f27"
+FG = "#e6e8ee"
+DIM = "#8b90a0"
+TRACK = "#2a2e38"
+
+
+def _bar_color(frac: float) -> str:
+    """Green -> amber -> red as a bar fills."""
+    if frac < 0.6:
+        return "#3fb950"
+    if frac < 0.85:
+        return "#d29922"
+    return "#f85149"
+
+
+class Bar(QWidget):
+    """A thin labeled progress bar drawn manually for full color control."""
+
+    def __init__(self, height: int = 14) -> None:
+        super().__init__()
+        self._frac = 0.0
+        self._text = ""
+        self.setFixedHeight(height)
+        self.setMinimumWidth(180)
+
+    def set(self, frac: float, text: str) -> None:
+        self._frac = max(0.0, min(1.0, frac))
+        self._text = text
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802 (Qt signature)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = self.rect().adjusted(0, 0, -1, -1)
+        radius = r.height() / 2
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(TRACK))
+        p.drawRoundedRect(r, radius, radius)
+        if self._frac > 0:
+            fill = r.adjusted(0, 0, -(int(r.width() * (1 - self._frac))), 0)
+            p.setBrush(QColor(_bar_color(self._frac)))
+            p.drawRoundedRect(fill, radius, radius)
+        p.setPen(QColor(FG))
+        f = QFont("Segoe UI", 8)
+        f.setBold(True)
+        p.setFont(f)
+        p.drawText(r.adjusted(8, 0, -8, 0), Qt.AlignVCenter | Qt.AlignLeft, self._text)
+        p.end()
+
+
+class GpuCard(QFrame):
+    """One GPU's summary + top processes."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setObjectName("card")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(10, 8, 10, 8)
+        lay.setSpacing(5)
+
+        header = QHBoxLayout()
+        self.title = QLabel("GPU")
+        self.title.setStyleSheet(f"color:{FG}; font-weight:600;")
+        self.stats = QLabel("")
+        self.stats.setStyleSheet(f"color:{DIM};")
+        self.stats.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        header.addWidget(self.title)
+        header.addStretch()
+        header.addWidget(self.stats)
+        lay.addLayout(header)
+
+        self.util_bar = Bar()
+        self.vram_bar = Bar()
+        lay.addWidget(self.util_bar)
+        lay.addWidget(self.vram_bar)
+
+        self.procs = QLabel("")
+        self.procs.setStyleSheet(f"color:{DIM}; font-size:11px;")
+        self.procs.setTextFormat(Qt.PlainText)
+        lay.addWidget(self.procs)
+
+    def update_data(self, g: GpuSummary, proc_lines: list[str]) -> None:
+        self.title.setText(f"GPU {g.index}  {g.name}")
+        self.stats.setText(f"{g.temp_c}°C   {g.power_w:.0f} W")
+        self.util_bar.set(g.util_pct / 100.0, f"Util  {g.util_pct}%")
+        used_gb, total_gb = g.mem_used / GB, g.mem_total / GB
+        frac = g.mem_used / g.mem_total if g.mem_total else 0
+        self.vram_bar.set(frac, f"VRAM  {used_gb:.1f} / {total_gb:.1f} GB")
+        self.procs.setText(
+            "\n".join(proc_lines) if proc_lines else "  (no tracked processes)"
+        )
+
+
+def make_icon() -> QIcon:
+    """Simple generated tray/window icon so we ship no asset files."""
+    pix = QPixmap(32, 32)
+    pix.fill(Qt.transparent)
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setBrush(QColor("#3fb950"))
+    p.setPen(Qt.NoPen)
+    p.drawRoundedRect(3, 8, 26, 16, 3, 3)
+    p.setBrush(QColor("#13151a"))
+    for x in (7, 13, 19):
+        p.drawRect(x, 12, 3, 8)
+    p.end()
+    return QIcon(pix)
+
+
+class MonitorWidget(QWidget):
+    def __init__(self, interval_ms: int, on_move=None) -> None:
+        super().__init__()
+        self._on_move = on_move
+        self._drag_offset: QPoint | None = None
+
+        self.setWindowFlags(
+            Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
+        )
+        self.setWindowTitle("GPU Monitor")
+        self.setAttribute(Qt.WA_TranslucentBackground, False)
+
+        self.reader = GpuReader()
+        self.reader.init()
+        luid_map = build_luid_map(self.reader.names()) if self.reader.available else {}
+        self.proc_reader = ProcessReader(luid_map)
+        self.labeler = ProcessLabeler()
+        self._tick_count = 0
+
+        self._build_ui()
+        self._build_tray()
+        self.refresh()
+
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.refresh)
+        self.timer.start(interval_ms)
+
+    # ---------- UI construction ----------
+    def _build_ui(self) -> None:
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(1, 1, 1, 1)
+        outer.setSpacing(0)
+
+        title = QWidget()
+        title.setObjectName("titlebar")
+        tl = QHBoxLayout(title)
+        tl.setContentsMargins(10, 4, 6, 4)
+        name = QLabel(" GPU Monitor")
+        name.setStyleSheet(f"color:{FG}; font-weight:600;")
+        self.status = QLabel("")
+        self.status.setStyleSheet(f"color:{DIM};")
+        btn_min = QPushButton("–")
+        btn_close = QPushButton("✕")
+        for b in (btn_min, btn_close):
+            b.setFixedSize(22, 20)
+            b.setCursor(Qt.PointingHandCursor)
+        btn_min.clicked.connect(self.hide_to_tray)
+        btn_close.clicked.connect(QApplication.quit)
+        tl.addWidget(name)
+        tl.addWidget(self.status)
+        tl.addStretch()
+        tl.addWidget(btn_min)
+        tl.addWidget(btn_close)
+        outer.addWidget(title)
+
+        body = QWidget()
+        body.setObjectName("body")
+        self.body_lay = QVBoxLayout(body)
+        self.body_lay.setContentsMargins(8, 8, 8, 8)
+        self.body_lay.setSpacing(8)
+        self.cards: list[GpuCard] = []
+        self.message = QLabel("")
+        self.message.setStyleSheet(f"color:{DIM}; padding:12px;")
+        self.message.setAlignment(Qt.AlignCenter)
+        self.message.hide()
+        self.body_lay.addWidget(self.message)
+        outer.addWidget(body)
+
+        self.setStyleSheet(
+            f"""
+            #titlebar {{ background:{CARD_BG}; }}
+            #body {{ background:{BG}; }}
+            #card {{ background:{CARD_BG}; border-radius:8px; }}
+            QPushButton {{ background:transparent; color:{DIM}; border:none;
+                           font-size:12px; border-radius:4px; }}
+            QPushButton:hover {{ background:{TRACK}; color:{FG}; }}
+            """
+        )
+        self.setFixedWidth(360)
+
+    def _build_tray(self) -> None:
+        self.tray = QSystemTrayIcon(make_icon(), self)
+        self.tray.setToolTip("GPU Monitor")
+        menu = QMenu()
+        act_show = QAction("Restore", self)
+        act_quit = QAction("Quit", self)
+        act_show.triggered.connect(self.restore)
+        act_quit.triggered.connect(QApplication.quit)
+        menu.addAction(act_show)
+        menu.addSeparator()
+        menu.addAction(act_quit)
+        self.tray.setContextMenu(menu)
+        self.tray.activated.connect(self._tray_activated)
+        self.tray.show()
+
+    # ---------- behaviour ----------
+    def _ensure_cards(self, n: int) -> None:
+        while len(self.cards) < n:
+            c = GpuCard()
+            self.cards.append(c)
+            self.body_lay.addWidget(c)
+
+    def refresh(self) -> None:
+        gpus = self.reader.read()
+        if not self.reader.available:
+            self.message.setText(
+                f"NVML unavailable\n{self.reader.error or 'check NVIDIA driver'}"
+            )
+            self.message.show()
+            return
+        self.message.hide()
+        self._ensure_cards(len(gpus))
+
+        by_gpu = self.proc_reader.read(min_bytes=20 * 1024 * 1024)
+        self._tick_count += 1
+        if self._tick_count % 30 == 0:  # periodic cache cleanup (~1 min at 2s)
+            live = {pv.pid for procs in by_gpu.values() for pv in procs}
+            self.labeler.forget_dead(live)
+
+        for i, g in enumerate(gpus):
+            procs = by_gpu.get(g.index, [])[:TOP_N]
+            lines = [
+                f"  • {self.labeler.label(pv.pid):<22} {pv.mem_bytes / GB:5.2f} GB"
+                for pv in procs
+            ]
+            self.cards[i].update_data(g, lines)
+
+        hottest = max((g.util_pct for g in gpus), default=0)
+        self.status.setText(f"{hottest}% max")
+        self.tray.setToolTip(
+            "GPU Monitor — " + "  ".join(f"GPU{g.index} {g.util_pct}%" for g in gpus)
+        )
+        self.adjustSize()
+
+    def hide_to_tray(self) -> None:
+        self.hide()
+
+    def restore(self) -> None:
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def _tray_activated(self, reason) -> None:
+        if reason == QSystemTrayIcon.Trigger:
+            self.restore() if not self.isVisible() else self.hide_to_tray()
+
+    # ---------- dragging a frameless window ----------
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.LeftButton:
+            self._drag_offset = (
+                event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+            )
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        if self._drag_offset is not None and event.buttons() & Qt.LeftButton:
+            self.move(event.globalPosition().toPoint() - self._drag_offset)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        self._drag_offset = None
+        if self._on_move:
+            self._on_move(self.x(), self.y())
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        self.reader.shutdown()
+        super().closeEvent(event)
