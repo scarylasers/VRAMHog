@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from collections import deque
+
 from PySide6.QtCore import Qt, QTimer, QPoint
-from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPixmap
+from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -23,6 +25,7 @@ from .process_labeler import ProcessLabeler
 
 GB = 1024 ** 3
 TOP_N = 3  # processes shown per GPU
+HISTORY = 60  # util samples kept for the sparkline (~2 min at 2s)
 
 # Dark palette
 BG = "#13151a"
@@ -76,8 +79,63 @@ class Bar(QWidget):
         p.end()
 
 
+class Sparkline(QWidget):
+    """Tiny filled line chart of recent utilization (0-100)."""
+
+    def __init__(self, height: int = 26) -> None:
+        super().__init__()
+        self._data: deque[float] = deque(maxlen=HISTORY)
+        self.setFixedHeight(height)
+        self.setMinimumWidth(180)
+
+    def push(self, value: float) -> None:
+        self._data.append(max(0.0, min(100.0, value)))
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = self.rect().adjusted(0, 0, -1, -1)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(TRACK))
+        p.drawRoundedRect(r, 4, 4)
+        n = len(self._data)
+        if n < 2:
+            p.end()
+            return
+        w, h = r.width(), r.height()
+        step = w / (HISTORY - 1)
+        x0 = w - (n - 1) * step  # right-align newest sample
+        pts = [
+            (x0 + i * step, r.bottom() - (v / 100.0) * (h - 2))
+            for i, v in enumerate(self._data)
+        ]
+        line = QPainterPath()
+        line.moveTo(*pts[0])
+        for x, y in pts[1:]:
+            line.lineTo(x, y)
+        fill = QPainterPath(line)
+        fill.lineTo(pts[-1][0], r.bottom())
+        fill.lineTo(pts[0][0], r.bottom())
+        fill.closeSubpath()
+        latest = self._data[-1]
+        col = QColor(_bar_color(latest / 100.0))
+        fill_col = QColor(col)
+        fill_col.setAlpha(60)
+        p.setBrush(fill_col)
+        p.setPen(Qt.NoPen)
+        p.drawPath(fill)
+        pen = p.pen()
+        pen.setColor(col)
+        pen.setWidthF(1.5)
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        p.drawPath(line)
+        p.end()
+
+
 class GpuCard(QFrame):
-    """One GPU's summary + top processes."""
+    """One GPU's summary + utilization history + top processes."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -98,8 +156,10 @@ class GpuCard(QFrame):
         lay.addLayout(header)
 
         self.util_bar = Bar()
+        self.spark = Sparkline()
         self.vram_bar = Bar()
         lay.addWidget(self.util_bar)
+        lay.addWidget(self.spark)
         lay.addWidget(self.vram_bar)
 
         self.procs = QLabel("")
@@ -111,6 +171,7 @@ class GpuCard(QFrame):
         self.title.setText(f"GPU {g.index}  {g.name}")
         self.stats.setText(f"{g.temp_c}°C   {g.power_w:.0f} W")
         self.util_bar.set(g.util_pct / 100.0, f"Util  {g.util_pct}%")
+        self.spark.push(g.util_pct)
         used_gb, total_gb = g.mem_used / GB, g.mem_total / GB
         frac = g.mem_used / g.mem_total if g.mem_total else 0
         self.vram_bar.set(frac, f"VRAM  {used_gb:.1f} / {total_gb:.1f} GB")
@@ -257,7 +318,8 @@ class MonitorWidget(QWidget):
         for i, g in enumerate(gpus):
             procs = by_gpu.get(g.index, [])[:TOP_N]
             lines = [
-                f"  • {self.labeler.label(pv.pid):<22} {pv.mem_bytes / GB:5.2f} GB"
+                f"  • {self.labeler.label(pv.pid):<20}{pv.mem_bytes / GB:5.2f} GB"
+                + (f"  {pv.util_pct:>2}%" if pv.util_pct else "")
                 for pv in procs
             ]
             self.cards[i].update_data(g, lines)
@@ -299,4 +361,5 @@ class MonitorWidget(QWidget):
 
     def closeEvent(self, event) -> None:  # noqa: N802
         self.reader.shutdown()
+        self.proc_reader.close()
         super().closeEvent(event)

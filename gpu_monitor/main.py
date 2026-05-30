@@ -10,6 +10,7 @@ import argparse
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 GB = 1024 ** 3
@@ -58,6 +59,8 @@ def run_once() -> int:
     labeler = ProcessLabeler()
 
     gpus = reader.read()
+    proc_reader.read()  # prime timer-based util counters
+    time.sleep(0.7)     # let utilization accumulate a delta
     by_gpu = proc_reader.read(min_bytes=20 * 1024 * 1024)
     for g in gpus:
         print(
@@ -65,11 +68,15 @@ def run_once() -> int:
             f"util {g.util_pct}%  VRAM {g.mem_used/GB:.1f}/{g.mem_total/GB:.1f} GB"
         )
         for pv in by_gpu.get(g.index, [])[:5]:
-            print(f"    - {labeler.label(pv.pid):<24} {pv.mem_bytes/GB:5.2f} GB")
+            print(
+                f"    - {labeler.label(pv.pid):<24} {pv.mem_bytes/GB:5.2f} GB  "
+                f"{pv.util_pct:>3}%"
+            )
     if -1 in by_gpu:
         print("\nUnmapped GPU:")
         for pv in by_gpu[-1][:5]:
             print(f"    - {labeler.label(pv.pid):<24} {pv.mem_bytes/GB:5.2f} GB")
+    proc_reader.close()
     reader.shutdown()
     return 0
 
