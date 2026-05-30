@@ -17,6 +17,9 @@ GB = 1024 ** 3
 
 DEFAULTS = {"x": 80, "y": 80, "interval_ms": 2000}
 
+# Per-user local-socket name used to enforce a single running instance.
+SINGLETON_NAME = "gpu-monitor-singleton-v1"
+
 
 def config_path() -> Path:
     base = os.environ.get("APPDATA") or str(Path.home())
@@ -90,11 +93,27 @@ def main() -> int:
         return run_once()
 
     from PySide6.QtWidgets import QApplication
+    from PySide6.QtNetwork import QLocalServer, QLocalSocket
     from .widget import MonitorWidget
 
     cfg = load_config()
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)  # closing the window -> tray, not exit
+
+    # Single instance: if one is already running, tell it to show itself and exit.
+    probe = QLocalSocket()
+    probe.connectToServer(SINGLETON_NAME)
+    if probe.waitForConnected(250):
+        probe.write(b"show")
+        probe.flush()
+        probe.waitForBytesWritten(300)
+        probe.disconnectFromServer()
+        return 0
+    probe.abort()
+
+    QLocalServer.removeServer(SINGLETON_NAME)  # clear any stale socket from a crash
+    server = QLocalServer()
+    server.listen(SINGLETON_NAME)
 
     def on_move(x: int, y: int) -> None:
         cfg["x"], cfg["y"] = x, y
@@ -103,6 +122,14 @@ def main() -> int:
     w = MonitorWidget(interval_ms=int(cfg["interval_ms"]), on_move=on_move)
     w.move(int(cfg["x"]), int(cfg["y"]))
     w.show()
+
+    def on_second_launch() -> None:
+        conn = server.nextPendingConnection()
+        if conn is not None:
+            conn.disconnectFromServer()
+        w.restore()
+
+    server.newConnection.connect(on_second_launch)
     return app.exec()
 
 
