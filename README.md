@@ -15,6 +15,9 @@ AnimateDiff, Ollama, etc. compete for VRAM.
   its **GPU utilization %**.
 - Minimize to the system tray; click the tray icon to restore. Drag anywhere on
   the widget to move it — position is remembered.
+- **Compact view:** a slim ~400×50 strip showing just the util + VRAM bars for
+  each GPU, inline. Toggle by double-clicking the widget or via the tray menu
+  ("Compact view"); the choice is remembered.
 
 ## How it works (Windows specifics)
 

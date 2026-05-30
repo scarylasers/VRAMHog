@@ -15,7 +15,7 @@ from pathlib import Path
 
 GB = 1024 ** 3
 
-DEFAULTS = {"x": 80, "y": 80, "interval_ms": 2000}
+DEFAULTS = {"x": 80, "y": 80, "interval_ms": 2000, "compact": False}
 
 # Per-user local-socket name used to enforce a single running instance.
 SINGLETON_NAME = "gpu-monitor-singleton-v1"
@@ -119,7 +119,16 @@ def main() -> int:
         cfg["x"], cfg["y"] = x, y
         save_config(cfg)
 
-    w = MonitorWidget(interval_ms=int(cfg["interval_ms"]), on_move=on_move)
+    def on_compact(compact: bool) -> None:
+        cfg["compact"] = compact
+        save_config(cfg)
+
+    w = MonitorWidget(
+        interval_ms=int(cfg["interval_ms"]),
+        on_move=on_move,
+        compact=bool(cfg.get("compact", False)),
+        on_compact=on_compact,
+    )
     w.move(int(cfg["x"]), int(cfg["y"]))
     w.show()
 

@@ -180,6 +180,27 @@ class GpuCard(QFrame):
         )
 
 
+class MiniGpuCard(QFrame):
+    """Compact per-GPU view: just the util + VRAM bars, inline."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setObjectName("card")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(8, 5, 8, 5)
+        lay.setSpacing(3)
+        self.util_bar = Bar(height=16)
+        self.vram_bar = Bar(height=16)
+        lay.addWidget(self.util_bar)
+        lay.addWidget(self.vram_bar)
+
+    def update_data(self, g: GpuSummary) -> None:
+        self.util_bar.set(g.util_pct / 100.0, f"GPU{g.index}  {g.util_pct}%")
+        used_gb, total_gb = g.mem_used / GB, g.mem_total / GB
+        frac = g.mem_used / g.mem_total if g.mem_total else 0
+        self.vram_bar.set(frac, f"{used_gb:.1f} / {total_gb:.0f} GB")
+
+
 def make_icon() -> QIcon:
     """Simple generated tray/window icon so we ship no asset files."""
     pix = QPixmap(32, 32)
@@ -197,9 +218,13 @@ def make_icon() -> QIcon:
 
 
 class MonitorWidget(QWidget):
-    def __init__(self, interval_ms: int, on_move=None) -> None:
+    def __init__(
+        self, interval_ms: int, on_move=None, compact: bool = False, on_compact=None
+    ) -> None:
         super().__init__()
         self._on_move = on_move
+        self._on_compact = on_compact
+        self.compact = compact
         self._drag_offset: QPoint | None = None
 
         self.setWindowFlags(
@@ -217,6 +242,7 @@ class MonitorWidget(QWidget):
 
         self._build_ui()
         self._build_tray()
+        self.set_compact(self.compact, save=False)
         self.refresh()
 
         self.timer = QTimer(self)
@@ -249,6 +275,7 @@ class MonitorWidget(QWidget):
         tl.addStretch()
         tl.addWidget(btn_min)
         tl.addWidget(btn_close)
+        self._title_bar = title
         outer.addWidget(title)
 
         body = QWidget()
@@ -262,7 +289,17 @@ class MonitorWidget(QWidget):
         self.message.setAlignment(Qt.AlignCenter)
         self.message.hide()
         self.body_lay.addWidget(self.message)
+        self._body = body
         outer.addWidget(body)
+
+        # compact view: just the bars, inline, side by side
+        self.compact_container = QWidget()
+        self.compact_container.setObjectName("body")
+        self.compact_lay = QHBoxLayout(self.compact_container)
+        self.compact_lay.setContentsMargins(6, 6, 6, 6)
+        self.compact_lay.setSpacing(6)
+        self.minis: list[MiniGpuCard] = []
+        outer.addWidget(self.compact_container)
 
         self.setStyleSheet(
             f"""
@@ -274,17 +311,20 @@ class MonitorWidget(QWidget):
             QPushButton:hover {{ background:{TRACK}; color:{FG}; }}
             """
         )
-        self.setFixedWidth(360)
 
     def _build_tray(self) -> None:
         self.tray = QSystemTrayIcon(make_icon(), self)
         self.tray.setToolTip("GPU Monitor")
         menu = QMenu()
         act_show = QAction("Restore", self)
+        self.act_compact = QAction("Compact view", self, checkable=True)
+        self.act_compact.setChecked(self.compact)
         act_quit = QAction("Quit", self)
         act_show.triggered.connect(self.restore)
+        self.act_compact.toggled.connect(self.set_compact)
         act_quit.triggered.connect(QApplication.quit)
         menu.addAction(act_show)
+        menu.addAction(self.act_compact)
         menu.addSeparator()
         menu.addAction(act_quit)
         self.tray.setContextMenu(menu)
@@ -297,6 +337,10 @@ class MonitorWidget(QWidget):
             c = GpuCard()
             self.cards.append(c)
             self.body_lay.addWidget(c)
+        while len(self.minis) < n:
+            m = MiniGpuCard()
+            self.minis.append(m)
+            self.compact_lay.addWidget(m)
 
     def refresh(self) -> None:
         gpus = self.reader.read()
@@ -323,6 +367,7 @@ class MonitorWidget(QWidget):
                 for pv in procs
             ]
             self.cards[i].update_data(g, lines)
+            self.minis[i].update_data(g)
 
         hottest = max((g.util_pct for g in gpus), default=0)
         self.status.setText(f"{hottest}% max")
@@ -330,6 +375,26 @@ class MonitorWidget(QWidget):
             "GPU Monitor — " + "  ".join(f"GPU{g.index} {g.util_pct}%" for g in gpus)
         )
         self.adjustSize()
+
+    def set_compact(self, compact: bool, save: bool = True) -> None:
+        """Switch between the full card view and the compact inline-bars view."""
+        self.compact = bool(compact)
+        self._title_bar.setVisible(not self.compact)
+        self._body.setVisible(not self.compact)
+        self.compact_container.setVisible(self.compact)
+        # reset constraints, then re-fix width only in full mode
+        self.setMinimumSize(0, 0)
+        self.setMaximumSize(16777215, 16777215)
+        if not self.compact:
+            self.setFixedWidth(360)
+        if self.act_compact.isChecked() != self.compact:
+            self.act_compact.blockSignals(True)
+            self.act_compact.setChecked(self.compact)
+            self.act_compact.blockSignals(False)
+        self.layout().activate()
+        self.adjustSize()
+        if save and self._on_compact:
+            self._on_compact(self.compact)
 
     def hide_to_tray(self) -> None:
         self.hide()
@@ -358,6 +423,10 @@ class MonitorWidget(QWidget):
         self._drag_offset = None
         if self._on_move:
             self._on_move(self.x(), self.y())
+
+    def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802
+        # Double-click toggles between full and compact views.
+        self.set_compact(not self.compact)
 
     def closeEvent(self, event) -> None:  # noqa: N802
         self.reader.shutdown()
