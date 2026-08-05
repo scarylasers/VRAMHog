@@ -1,125 +1,107 @@
-"""Generate the VRAMHog app icon: a bunny-pig on a dark rounded backing.
+"""Rebuild the VRAMHog icon files from the source artwork.
 
-Everything is drawn at 4x and downsampled with LANCZOS, which is how you get
-clean antialiased edges out of PIL's hard-edged draw primitives.
+    assets/vramhog-source.png   the artwork (transparent background)
+      -> assets/vramhog.ico     multi-size icon: app, tray, shortcuts, .exe
+      -> docs/logo.png          256px square, for the README and the guide
 
-    python assets/make_icon.py            # writes assets/vramhog.ico + docs/logo.png
-    python assets/make_icon.py --preview  # also writes a big flat PNG to eyeball
+This is a deliberate, opt-in step -- the build does NOT run it, because the
+committed .ico is a designed asset and regenerating it on every build would
+quietly replace hand-tuned frames with a plain downscale. Run it only after
+changing the artwork:
+
+    python assets/make_icon.py
+    python assets/make_icon.py --check     # verify, write nothing
 """
 
 from __future__ import annotations
 
 import argparse
+import sys
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image
 
-SS = 4  # supersampling factor
+SIZES = [16, 24, 32, 48, 64, 128, 256]
 
-BACKING = (19, 21, 26, 255)      # widget background, so it sits on any wallpaper
-PINK = (247, 160, 184, 255)      # body
-PINK_DARK = (226, 118, 152, 255) # snout
-PINK_IN = (255, 209, 222, 255)   # inner ear
-INK = (26, 20, 26, 255)          # eyes + nostrils
-GREEN = (63, 185, 80, 255)       # GPU-green accent, matches the util bars
+ROOT = Path(__file__).resolve().parent.parent
+SOURCE = ROOT / "assets" / "vramhog-source.png"
+ICO = ROOT / "assets" / "vramhog.ico"
+LOGO = ROOT / "docs" / "logo.png"
 
 
-def _ear(size: int, angle: float, flip: bool) -> Image.Image:
-    """One bunny ear (outer + inner), drawn upright then rotated."""
-    w, h = size, int(size * 2.4)
-    pad = size  # room so rotation doesn't clip the corners
-    layer = Image.new("RGBA", (w + pad * 2, h + pad * 2), (0, 0, 0, 0))
-    d = ImageDraw.Draw(layer)
-    d.ellipse([pad, pad, pad + w, pad + h], fill=PINK)
-    inset_x, inset_y = w * 0.30, h * 0.16
-    d.ellipse(
-        [pad + inset_x, pad + inset_y, pad + w - inset_x, pad + h - inset_y * 1.4],
-        fill=PINK_IN,
+def square(img: Image.Image, size: int) -> Image.Image:
+    """Fit the artwork into a transparent square, preserving aspect ratio."""
+    w, h = img.size
+    scale = size / max(w, h)
+    nw, nh = max(1, round(w * scale)), max(1, round(h * scale))
+    canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    canvas.alpha_composite(
+        img.resize((nw, nh), Image.LANCZOS), ((size - nw) // 2, (size - nh) // 2)
     )
-    return layer.rotate(-angle if flip else angle, resample=Image.BICUBIC)
+    return canvas
 
 
-def render(size: int, backing: bool = True) -> Image.Image:
-    """Draw the bunny-pig at `size` px (supersampled internally)."""
-    s = size * SS
-    img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
+def ico_sizes(path: Path) -> list[int]:
+    with Image.open(path) as im:
+        return sorted(n for n, _ in im.ico.sizes())
 
-    if backing:
-        pad = s * 0.045
-        d.rounded_rectangle(
-            [pad, pad, s - pad, s - pad], radius=s * 0.20, fill=BACKING
-        )
 
-    # --- ears (behind the head) ---
-    ear_w = int(s * 0.155)
-    for cx, angle, flip in ((0.375, 16, False), (0.625, 16, True)):
-        ear = _ear(ear_w, angle, flip)
-        img.alpha_composite(
-            ear, (int(s * cx - ear.width / 2), int(s * 0.335 - ear.height / 2))
-        )
+def check() -> int:
+    """Verify the committed icon has every size we expect. Returns an exit code."""
+    if not ICO.exists():
+        print(f"MISSING: {ICO}")
+        return 1
+    have = ico_sizes(ICO)
+    # 24px is nice to have (some small-taskbar modes) but Windows scales
+    # acceptably from 32, so its absence is a note rather than a failure.
+    required = [n for n in SIZES if n != 24]
+    missing = [n for n in required if n not in have]
+    print(f"{ICO.name}: {have}")
+    if missing:
+        print(f"FAIL: missing required sizes {missing}")
+        return 1
+    if 24 not in have:
+        print("note: no 24px frame; Windows will scale from 32px")
+    print("OK")
+    return 0
 
-    # --- head ---
-    d.ellipse([s * 0.155, s * 0.375, s * 0.845, s * 0.875], fill=PINK)
 
-    # --- snout: a pig nose is the whole joke, so make it big ---
-    d.ellipse([s * 0.385, s * 0.635, s * 0.615, s * 0.795], fill=PINK_DARK)
-    for nx in (0.443, 0.557):
-        d.ellipse(
-            [s * nx - s * 0.021, s * 0.695, s * nx + s * 0.021, s * 0.745], fill=INK
-        )
+def build() -> None:
+    if not SOURCE.exists():
+        raise SystemExit(f"source artwork not found: {SOURCE}")
 
-    # --- eyes ---
-    er = s * 0.048
-    for ex in (0.345, 0.655):
-        d.ellipse([s * ex - er, s * 0.545 - er, s * ex + er, s * 0.545 + er], fill=INK)
+    src = Image.open(SOURCE).convert("RGBA")
+    frames = {n: square(src, n) for n in SIZES}
 
-    # --- power LED in the corner: this is a GPU tool, after all. Kept off the
-    # face on purpose -- on the cheek it just reads as a mole.
-    if backing:
-        gr = s * 0.032
-        gx, gy = s * 0.845, s * 0.845
-        d.ellipse([gx - gr, gy - gr, gx + gr, gy + gr], fill=GREEN)
+    # Save from the LARGEST frame: Pillow silently drops any requested size
+    # bigger than the image .save() is called on, which yields a single-frame
+    # icon that still "works", just blurrily. See the verification below.
+    largest = max(SIZES)
+    frames[largest].save(
+        ICO,
+        format="ICO",
+        sizes=[(n, n) for n in SIZES],
+        append_images=[frames[n] for n in SIZES if n != largest],
+    )
+    written = ico_sizes(ICO)
+    if written != SIZES:
+        raise SystemExit(f"ICO is missing sizes: wrote {written}, wanted {SIZES}")
+    print(f"wrote {ICO} ({len(written)} sizes: {written})")
 
-    return img.resize((size, size), Image.LANCZOS)
+    LOGO.parent.mkdir(parents=True, exist_ok=True)
+    frames[256].save(LOGO)
+    print(f"wrote {LOGO}")
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Generate the VRAMHog icon")
-    ap.add_argument("--preview", action="store_true", help="also write a 512px preview")
-    args = ap.parse_args()
-
-    root = Path(__file__).resolve().parent.parent
-    sizes = [16, 24, 32, 48, 64, 128, 256]
-    imgs = {n: render(n) for n in sizes}
-
-    ico = root / "assets" / "vramhog.ico"
-    # Save from the LARGEST frame. Pillow silently discards any requested size
-    # bigger than the image it is called on, so saving from the 16px frame
-    # yields a single-frame 16px .ico -- which still "works" everywhere, just
-    # blurrily. Hence the verification below.
-    largest = imgs[max(sizes)]
-    largest.save(
-        ico,
-        format="ICO",
-        sizes=[(n, n) for n in sizes],
-        append_images=[imgs[n] for n in sizes if n != max(sizes)],
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument(
+        "--check", action="store_true", help="verify the icon; write nothing"
     )
-
-    written = sorted(n for n, _ in Image.open(ico).ico.sizes())
-    if written != sizes:
-        raise SystemExit(f"ICO is missing sizes: wrote {written}, wanted {sizes}")
-    print("wrote", ico, f"({len(written)} sizes: {written})")
-
-    logo = root / "docs" / "logo.png"
-    logo.parent.mkdir(parents=True, exist_ok=True)
-    render(256).save(logo)
-    print("wrote", logo)
-
-    if args.preview:
-        prev = root / "assets" / "iconpreview.png"
-        render(512).save(prev)
-        print("wrote", prev)
+    args = ap.parse_args()
+    if args.check:
+        sys.exit(check())
+    build()
 
 
 if __name__ == "__main__":

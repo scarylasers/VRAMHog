@@ -125,7 +125,8 @@ Pull requests adding labels for common tools are very welcome.
 pip install -e ".[dev]"
 python -m pytest -q            # 26 tests, no GPU required
 python -m vramhog.main --once  # print one snapshot to the console
-python assets/make_icon.py     # regenerate the icon
+python assets/make_icon.py --check   # verify the icon has every size
+python assets/make_icon.py           # rebuild it from assets/vramhog-source.png
 powershell -File build_exe.ps1 # build dist\VRAMHog.exe
 ```
 

@@ -7,7 +7,7 @@
 # README.md and docs/index.html.
 
 [CmdletBinding()]
-param([switch]$SkipIcon)
+param()
 
 $ErrorActionPreference = "Stop"
 Push-Location $PSScriptRoot
@@ -15,10 +15,11 @@ try {
     $py = (Get-Command python.exe).Source
     Write-Output "python: $py"
 
-    if (-not $SkipIcon) {
-        & $py assets\make_icon.py
-        if ($LASTEXITCODE -ne 0) { throw "icon generation failed" }
-    }
+    # Verify the icon, never regenerate it. assets\vramhog.ico is a designed
+    # asset; rebuilding it here would silently replace hand-tuned frames with a
+    # plain downscale. Run assets\make_icon.py by hand after changing the art.
+    & $py assets\make_icon.py --check
+    if ($LASTEXITCODE -ne 0) { throw "icon check failed" }
 
     & $py -m pytest -q
     if ($LASTEXITCODE -ne 0) { throw "tests failed - not building" }
