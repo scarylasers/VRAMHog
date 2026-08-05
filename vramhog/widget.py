@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import sys
 from collections import deque
+from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, QPoint
 from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPainterPath, QPixmap
@@ -18,6 +20,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from . import APP_NAME, autostart
 from .gpu_reader import GpuReader, GpuSummary
 from .gpu_map import build_luid_map
 from .process_reader import ProcessReader
@@ -201,8 +204,20 @@ class MiniGpuCard(QFrame):
         self.vram_bar.set(frac, f"{used_gb:.1f} / {total_gb:.0f} GB")
 
 
-def make_icon() -> QIcon:
-    """Simple generated tray/window icon so we ship no asset files."""
+def resource_path(relative: str) -> Path:
+    """Locate a bundled data file, both from source and from a frozen build.
+
+    PyInstaller unpacks one-file builds into a fresh `sys._MEIPASS` temp dir on
+    every launch, so paths must be resolved at runtime, never cached to disk.
+    """
+    base = getattr(sys, "_MEIPASS", None)
+    if base:
+        return Path(base) / relative
+    return Path(__file__).resolve().parent.parent / relative
+
+
+def _drawn_icon() -> QIcon:
+    """Fallback icon, drawn in code, if the .ico is missing from the build."""
     pix = QPixmap(32, 32)
     pix.fill(Qt.transparent)
     p = QPainter(pix)
@@ -215,6 +230,20 @@ def make_icon() -> QIcon:
         p.drawRect(x, 12, 3, 8)
     p.end()
     return QIcon(pix)
+
+
+def app_icon() -> QIcon:
+    """The bunny-pig, from assets/vramhog.ico, with a drawn fallback."""
+    ico = resource_path("assets/vramhog.ico")
+    if ico.exists():
+        icon = QIcon(str(ico))
+        if not icon.isNull():
+            return icon
+    return _drawn_icon()
+
+
+# Kept as an alias: several call sites want "the plain, non-percentage icon".
+make_icon = app_icon
 
 
 def render_util_icon(pct: int) -> QIcon:
@@ -260,7 +289,8 @@ class MonitorWidget(QWidget):
         self.setWindowFlags(
             Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
         )
-        self.setWindowTitle("GPU Monitor")
+        self.setWindowTitle(APP_NAME)
+        self.setWindowIcon(app_icon())
         self.setAttribute(Qt.WA_TranslucentBackground, False)
 
         self.reader = GpuReader()
@@ -289,7 +319,7 @@ class MonitorWidget(QWidget):
         title.setObjectName("titlebar")
         tl = QHBoxLayout(title)
         tl.setContentsMargins(10, 4, 6, 4)
-        name = QLabel(" GPU Monitor")
+        name = QLabel(f" {APP_NAME}")
         name.setStyleSheet(f"color:{FG}; font-weight:600;")
         self.status = QLabel("")
         self.status.setStyleSheet(f"color:{DIM};")
@@ -343,27 +373,50 @@ class MonitorWidget(QWidget):
         )
 
     def _build_tray(self) -> None:
-        self.tray = QSystemTrayIcon(make_icon(), self)
-        self.tray.setToolTip("GPU Monitor")
+        self.tray = QSystemTrayIcon(app_icon(), self)
+        self.tray.setToolTip(APP_NAME)
         menu = QMenu()
         act_show = QAction("Restore", self)
         self.act_compact = QAction("Compact view", self, checkable=True)
         self.act_compact.setChecked(self.compact)
         self.act_tray_pct = QAction("Show GPU% on tray icon", self, checkable=True)
         self.act_tray_pct.setChecked(self.tray_percent)
+        self.act_autostart = QAction("Start with Windows", self, checkable=True)
+        self.act_autostart.setChecked(autostart.is_enabled())
         act_quit = QAction("Quit", self)
         act_show.triggered.connect(self.restore)
         self.act_compact.toggled.connect(self.set_compact)
         self.act_tray_pct.toggled.connect(self.set_tray_percent)
+        self.act_autostart.toggled.connect(self.set_autostart)
         act_quit.triggered.connect(QApplication.quit)
         menu.addAction(act_show)
         menu.addAction(self.act_compact)
         menu.addAction(self.act_tray_pct)
+        menu.addAction(self.act_autostart)
         menu.addSeparator()
         menu.addAction(act_quit)
         self.tray.setContextMenu(menu)
         self.tray.activated.connect(self._tray_activated)
         self.tray.show()
+
+    def set_autostart(self, enabled: bool) -> None:
+        """Create/remove the Startup shortcut, then reflect what actually happened.
+
+        `set_enabled` returns the resulting state rather than the requested one,
+        so a failure (locked-down profile, missing pywin32) un-ticks the box
+        instead of silently lying to the user.
+        """
+        actual = autostart.set_enabled(bool(enabled))
+        if actual != bool(enabled):
+            self.act_autostart.blockSignals(True)
+            self.act_autostart.setChecked(actual)
+            self.act_autostart.blockSignals(False)
+            self.tray.showMessage(
+                APP_NAME,
+                "Couldn't change the Windows startup setting.",
+                QSystemTrayIcon.Warning,
+                4000,
+            )
 
     # ---------- behaviour ----------
     def _ensure_cards(self, n: int) -> None:
@@ -379,10 +432,19 @@ class MonitorWidget(QWidget):
     def refresh(self) -> None:
         gpus = self.reader.read()
         if not self.reader.available:
+            # Compact view has no room for an explanation, so drop back to the
+            # full card view -- otherwise the error is invisible.
+            if self.compact:
+                self.set_compact(False, save=False)
             self.message.setText(
-                f"NVML unavailable\n{self.reader.error or 'check NVIDIA driver'}"
+                "No NVIDIA GPU found.\n\n"
+                f"{APP_NAME} reads NVIDIA's driver directly.\n"
+                "Check that an NVIDIA GPU is present and its\n"
+                "official driver is installed.\n\n"
+                f"({self.reader.error or 'NVML did not respond'})"
             )
             self.message.show()
+            self.adjustSize()
             return
         self.message.hide()
         self._ensure_cards(len(gpus))
@@ -406,7 +468,7 @@ class MonitorWidget(QWidget):
         hottest = max((g.util_pct for g in gpus), default=0)
         self.status.setText(f"{hottest}% max")
         self.tray.setToolTip(
-            "GPU Monitor — " + "  ".join(f"GPU{g.index} {g.util_pct}%" for g in gpus)
+            f"{APP_NAME} — " + "  ".join(f"GPU{g.index} {g.util_pct}%" for g in gpus)
         )
         if self.tray_percent:
             self.tray.setIcon(render_util_icon(hottest))

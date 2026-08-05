@@ -1,59 +1,113 @@
-"""Generate the GPU Monitor app icon (multi-size .ico).
+"""Generate the VRAMHog app icon: a bunny-pig on a dark rounded backing.
 
-Draws a green GPU/chip glyph with dark slots and a small fan, matching the
-widget's tray icon. Writes to assets/gpu-monitor.ico and C:\\icons\\gpu-monitor.ico.
+Everything is drawn at 4x and downsampled with LANCZOS, which is how you get
+clean antialiased edges out of PIL's hard-edged draw primitives.
+
+    python assets/make_icon.py            # writes assets/vramhog.ico + docs/logo.png
+    python assets/make_icon.py --preview  # also writes a big flat PNG to eyeball
 """
 
 from __future__ import annotations
 
+import argparse
 from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-GREEN = (63, 185, 80, 255)
-DARK = (19, 21, 26, 255)
-DIM = (40, 46, 56, 255)
+SS = 4  # supersampling factor
+
+BACKING = (19, 21, 26, 255)      # widget background, so it sits on any wallpaper
+PINK = (247, 160, 184, 255)      # body
+PINK_DARK = (226, 118, 152, 255) # snout
+PINK_IN = (255, 209, 222, 255)   # inner ear
+INK = (26, 20, 26, 255)          # eyes + nostrils
+GREEN = (63, 185, 80, 255)       # GPU-green accent, matches the util bars
 
 
-def render(size: int) -> Image.Image:
-    s = size
+def _ear(size: int, angle: float, flip: bool) -> Image.Image:
+    """One bunny ear (outer + inner), drawn upright then rotated."""
+    w, h = size, int(size * 2.4)
+    pad = size  # room so rotation doesn't clip the corners
+    layer = Image.new("RGBA", (w + pad * 2, h + pad * 2), (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    d.ellipse([pad, pad, pad + w, pad + h], fill=PINK)
+    inset_x, inset_y = w * 0.30, h * 0.16
+    d.ellipse(
+        [pad + inset_x, pad + inset_y, pad + w - inset_x, pad + h - inset_y * 1.4],
+        fill=PINK_IN,
+    )
+    return layer.rotate(-angle if flip else angle, resample=Image.BICUBIC)
+
+
+def render(size: int, backing: bool = True) -> Image.Image:
+    """Draw the bunny-pig at `size` px (supersampled internally)."""
+    s = size * SS
     img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    pad = round(s * 0.10)
-    # dark rounded backing
-    d.rounded_rectangle([pad, pad, s - pad, s - pad], radius=round(s * 0.18), fill=DARK)
-    # green chip body
-    m = round(s * 0.22)
-    d.rounded_rectangle([m, m, s - m, s - m], radius=round(s * 0.07), fill=GREEN)
-    # dark slots (like RAM/heatsink fins)
-    slot_top = round(s * 0.30)
-    slot_bot = round(s * 0.62)
-    xs = [0.32, 0.45, 0.58]
-    w = max(1, round(s * 0.05))
-    for fx in xs:
-        x = round(s * fx)
-        d.rectangle([x, slot_top, x + w, slot_bot], fill=DARK)
-    # fan circle
-    cx, cy, r = round(s * 0.70), round(s * 0.68), round(s * 0.11)
-    d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=DARK)
-    d.ellipse(
-        [cx - r // 3, cy - r // 3, cx + r // 3, cy + r // 3], fill=GREEN
-    )
-    return img
+
+    if backing:
+        pad = s * 0.045
+        d.rounded_rectangle(
+            [pad, pad, s - pad, s - pad], radius=s * 0.20, fill=BACKING
+        )
+
+    # --- ears (behind the head) ---
+    ear_w = int(s * 0.155)
+    for cx, angle, flip in ((0.375, 16, False), (0.625, 16, True)):
+        ear = _ear(ear_w, angle, flip)
+        img.alpha_composite(
+            ear, (int(s * cx - ear.width / 2), int(s * 0.335 - ear.height / 2))
+        )
+
+    # --- head ---
+    d.ellipse([s * 0.155, s * 0.375, s * 0.845, s * 0.875], fill=PINK)
+
+    # --- snout: a pig nose is the whole joke, so make it big ---
+    d.ellipse([s * 0.385, s * 0.635, s * 0.615, s * 0.795], fill=PINK_DARK)
+    for nx in (0.443, 0.557):
+        d.ellipse(
+            [s * nx - s * 0.021, s * 0.695, s * nx + s * 0.021, s * 0.745], fill=INK
+        )
+
+    # --- eyes ---
+    er = s * 0.048
+    for ex in (0.345, 0.655):
+        d.ellipse([s * ex - er, s * 0.545 - er, s * ex + er, s * 0.545 + er], fill=INK)
+
+    # --- power LED in the corner: this is a GPU tool, after all. Kept off the
+    # face on purpose -- on the cheek it just reads as a mole.
+    if backing:
+        gr = s * 0.032
+        gx, gy = s * 0.845, s * 0.845
+        d.ellipse([gx - gr, gy - gr, gx + gr, gy + gr], fill=GREEN)
+
+    return img.resize((size, size), Image.LANCZOS)
 
 
 def main() -> None:
+    ap = argparse.ArgumentParser(description="Generate the VRAMHog icon")
+    ap.add_argument("--preview", action="store_true", help="also write a 512px preview")
+    args = ap.parse_args()
+
+    root = Path(__file__).resolve().parent.parent
     sizes = [16, 24, 32, 48, 64, 128, 256]
-    imgs = [render(s) for s in sizes]
-    here = Path(__file__).resolve().parent
-    targets = [here / "gpu-monitor.ico", Path(r"C:\icons\gpu-monitor.ico")]
-    for t in targets:
-        try:
-            t.parent.mkdir(parents=True, exist_ok=True)
-            imgs[0].save(t, format="ICO", sizes=[(s, s) for s in sizes], append_images=imgs[1:])
-            print("wrote", t)
-        except OSError as e:
-            print("skip", t, e)
+    imgs = [render(n) for n in sizes]
+
+    ico = root / "assets" / "vramhog.ico"
+    imgs[0].save(
+        ico, format="ICO", sizes=[(n, n) for n in sizes], append_images=imgs[1:]
+    )
+    print("wrote", ico)
+
+    logo = root / "docs" / "logo.png"
+    logo.parent.mkdir(parents=True, exist_ok=True)
+    render(256).save(logo)
+    print("wrote", logo)
+
+    if args.preview:
+        prev = root / "assets" / "iconpreview.png"
+        render(512).save(prev)
+        print("wrote", prev)
 
 
 if __name__ == "__main__":

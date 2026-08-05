@@ -1,0 +1,423 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VRAMHog — see what's eating your VRAM</title>
+<meta name="description" content="A tiny always-on-top Windows widget that shows which app is using your GPU and VRAM. Free and open source.">
+<link rel="icon" href="logo.png">
+<meta property="og:title" content="VRAMHog">
+<meta property="og:description" content="A tiny always-on-top Windows widget that shows which app is eating your VRAM.">
+<meta property="og:image" content="https://scarylasers.github.io/VRAMHog/logo.png">
+<style>
+  :root {
+    --bg: #ffffff;
+    --bg-soft: #f5f6f8;
+    --card: #ffffff;
+    --fg: #1a1c22;
+    --dim: #5c6270;
+    --line: #e3e5ea;
+    --accent: #d9548a;
+    --accent-soft: #fdeef4;
+    --green: #2f9e46;
+    --warn-bg: #fff8e6;
+    --warn-line: #f0d68a;
+    --code-bg: #f2f3f6;
+    --shadow: 0 1px 2px rgba(16,18,24,.06), 0 8px 24px rgba(16,18,24,.06);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #101216;
+      --bg-soft: #15181e;
+      --card: #191c23;
+      --fg: #e6e8ee;
+      --dim: #99a0b0;
+      --line: #272b34;
+      --accent: #f7a0b8;
+      --accent-soft: #2a1a22;
+      --green: #3fb950;
+      --warn-bg: #2a2314;
+      --warn-line: #5c4a1e;
+      --code-bg: #1d212a;
+      --shadow: 0 1px 2px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.3);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font: 16px/1.65 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 760px; margin: 0 auto; padding: 0 20px; }
+  a { color: var(--accent); }
+
+  /* ---- hero ---- */
+  header { text-align: center; padding: 56px 0 40px; }
+  header img { width: 104px; height: 104px; image-rendering: auto; }
+  h1 { font-size: 2.6rem; margin: 18px 0 6px; letter-spacing: -0.02em; }
+  .tag { font-size: 1.15rem; color: var(--dim); margin: 0 auto 8px; max-width: 30em; }
+  .sub { color: var(--dim); font-size: .95rem; }
+
+  .btn {
+    display: inline-block; margin: 22px 6px 6px; padding: 13px 26px;
+    background: var(--accent); color: #fff; border-radius: 10px;
+    font-weight: 650; text-decoration: none; box-shadow: var(--shadow);
+  }
+  @media (prefers-color-scheme: dark) { .btn { color: #1a1014; } }
+  .btn:hover { filter: brightness(1.06); }
+  .btn.ghost {
+    background: transparent; color: var(--fg);
+    border: 1px solid var(--line); box-shadow: none; font-weight: 550;
+  }
+
+  /* ---- structure ---- */
+  h2 {
+    font-size: 1.5rem; margin: 52px 0 14px; letter-spacing: -0.01em;
+    padding-top: 8px; scroll-margin-top: 20px;
+  }
+  h3 { font-size: 1.08rem; margin: 30px 0 8px; }
+  p, li { color: var(--fg); }
+  hr { border: 0; border-top: 1px solid var(--line); margin: 48px 0 0; }
+
+  figure { margin: 28px 0; text-align: center; }
+  figure img {
+    max-width: 100%; border-radius: 12px; box-shadow: var(--shadow);
+    border: 1px solid var(--line);
+  }
+  figcaption { color: var(--dim); font-size: .87rem; margin-top: 10px; }
+
+  .cards { display: grid; gap: 14px; grid-template-columns: 1fr 1fr; margin: 22px 0; }
+  @media (max-width: 620px) { .cards { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--card); border: 1px solid var(--line);
+    border-radius: 12px; padding: 16px 18px;
+  }
+  .card b { display: block; margin-bottom: 3px; }
+  .card span { color: var(--dim); font-size: .93rem; }
+
+  ol.steps { counter-reset: s; list-style: none; padding: 0; margin: 20px 0; }
+  ol.steps > li {
+    counter-increment: s; position: relative;
+    padding: 0 0 20px 46px; border-left: 2px solid var(--line);
+    margin-left: 14px;
+  }
+  ol.steps > li:last-child { border-left-color: transparent; padding-bottom: 0; }
+  ol.steps > li::before {
+    content: counter(s); position: absolute; left: -15px; top: -2px;
+    width: 28px; height: 28px; border-radius: 50%;
+    background: var(--accent-soft); color: var(--accent);
+    border: 1px solid var(--accent);
+    display: grid; place-items: center; font-size: .85rem; font-weight: 700;
+  }
+  ol.steps b { display: block; }
+
+  code {
+    background: var(--code-bg); padding: 2px 6px; border-radius: 5px;
+    font-family: "Cascadia Code", Consolas, "SF Mono", monospace; font-size: .89em;
+  }
+  pre {
+    background: var(--code-bg); border: 1px solid var(--line);
+    padding: 14px 16px; border-radius: 10px; overflow-x: auto;
+  }
+  pre code { background: none; padding: 0; }
+
+  .note {
+    background: var(--warn-bg); border: 1px solid var(--warn-line);
+    border-radius: 10px; padding: 14px 18px; margin: 20px 0;
+  }
+  .note b { display: block; margin-bottom: 4px; }
+
+  table { width: 100%; border-collapse: collapse; margin: 18px 0; font-size: .95rem; }
+  .scroll { overflow-x: auto; }
+  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--dim); font-weight: 600; font-size: .85rem; text-transform: uppercase; letter-spacing: .04em; }
+  td:first-child { white-space: nowrap; font-weight: 600; }
+
+  details {
+    border: 1px solid var(--line); border-radius: 10px;
+    padding: 12px 16px; margin: 10px 0; background: var(--card);
+  }
+  details summary { cursor: pointer; font-weight: 600; }
+  details[open] summary { margin-bottom: 8px; }
+
+  footer {
+    margin-top: 56px; padding: 34px 0 48px;
+    border-top: 1px solid var(--line); text-align: center;
+    color: var(--dim); font-size: .92rem;
+  }
+  footer a { margin: 0 9px; white-space: nowrap; }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+
+<header>
+  <img src="logo.png" alt="VRAMHog logo — a pink bunny-pig">
+  <h1>VRAMHog</h1>
+  <p class="tag">A tiny always-on-top widget that shows which app is eating your VRAM.</p>
+  <p class="sub">Windows · NVIDIA · free and open source</p>
+  <a class="btn" href="https://github.com/scarylasers/VRAMHog/releases/latest">Download for Windows</a>
+  <a class="btn ghost" href="https://github.com/scarylasers/VRAMHog">View on GitHub</a>
+</header>
+
+<h2 id="why">Why this exists</h2>
+
+<p>
+  Task Manager will happily tell you the GPU is at 98%. It will not tell you
+  <em>which</em> of your six open apps is responsible — and if you run local AI
+  tools, half of them show up as identical <code>python.exe</code> entries.
+</p>
+<p>
+  VRAMHog does. It sits in a corner of your screen, names the apps properly, and
+  shows exactly how much VRAM each one is holding.
+</p>
+
+<figure>
+  <img src="screenshot.png" alt="The VRAMHog widget showing two GPUs with per-process VRAM">
+  <figcaption>Two GPUs, with the apps on each one broken out underneath.</figcaption>
+</figure>
+
+<div class="cards">
+  <div class="card">
+    <b>Per-app VRAM</b>
+    <span>See what's holding memory, by name — ComfyUI, Ollama, Blender, your browser.</span>
+  </div>
+  <div class="card">
+    <b>Live tray number</b>
+    <span>Your busiest GPU's load as a colour-coded number in the system tray.</span>
+  </div>
+  <div class="card">
+    <b>Compact mode</b>
+    <span>Double-click to shrink it to a thin strip of bars that stays out of the way.</span>
+  </div>
+  <div class="card">
+    <b>Multi-GPU</b>
+    <span>One card per GPU. Built on a two-GPU machine, which is the whole point.</span>
+  </div>
+</div>
+
+<h2 id="install">Installing it</h2>
+
+<ol class="steps">
+  <li>
+    <b>Download <code>VRAMHog.exe</code></b>
+    from the <a href="https://github.com/scarylasers/VRAMHog/releases/latest">latest
+    release</a>. It's a single file — there's no installer.
+  </li>
+  <li>
+    <b>Put it somewhere permanent</b>
+    like <code>Documents</code> or a <code>Tools</code> folder. Don't leave it in
+    <code>Downloads</code>, since the widget will need to find itself again if you
+    switch on "Start with Windows".
+  </li>
+  <li>
+    <b>Double-click it.</b>
+    Windows will show a blue "Windows protected your PC" box the first time —
+    <a href="#smartscreen">that's expected, here's how to get past it</a>.
+  </li>
+  <li>
+    <b>That's it.</b>
+    The widget appears in the top-left of your screen. Drag it wherever you like;
+    it'll remember.
+  </li>
+</ol>
+
+<h3>You'll need</h3>
+<ul>
+  <li>Windows 10 or 11</li>
+  <li>An NVIDIA graphics card, with the normal NVIDIA driver installed</li>
+</ul>
+<p class="sub">
+  AMD and Intel graphics aren't supported — VRAMHog reads NVIDIA's own driver
+  library to get its numbers. You do <em>not</em> need Python, or anything else,
+  to run the <code>.exe</code>.
+</p>
+
+<h2 id="smartscreen">"Windows protected your PC"</h2>
+
+<div class="note">
+  <b>This warning is normal, and it isn't about a virus.</b>
+  It appears because the app isn't <em>code-signed</em>. A signing certificate
+  costs a few hundred dollars a year, which is a lot for a free tool given away
+  by one person. Windows shows this for every unsigned app until enough people
+  have downloaded it.
+</div>
+
+<p>To run it anyway:</p>
+<ol>
+  <li>Click <b>More info</b> in the blue box.</li>
+  <li>Click <b>Run anyway</b>.</li>
+</ol>
+<p>You'll only have to do this once per version.</p>
+
+<h3>Prefer to check it first?</h3>
+<p>
+  Two things you can do, and both are reasonable habits for any unsigned download:
+</p>
+<ul>
+  <li>
+    <b>Scan it.</b> Upload the file to
+    <a href="https://www.virustotal.com/">VirusTotal</a> for a second opinion
+    from ~70 antivirus engines. (A couple of engines flag <em>every</em>
+    PyInstaller-built app on principle; that's a known false positive pattern.)
+  </li>
+  <li>
+    <b>Check the fingerprint.</b> Every release lists a SHA-256 hash. Compare it
+    against your download in PowerShell:
+    <pre><code>Get-FileHash .\VRAMHog.exe -Algorithm SHA256</code></pre>
+    If it matches the hash on the release page, the file you have is byte-for-byte
+    the file that was published.
+  </li>
+</ul>
+<p>
+  And because it's open source, you can always skip the <code>.exe</code> entirely
+  and <a href="#source">run it from the source code</a> instead.
+</p>
+
+<h2 id="using">Using it</h2>
+
+<p>
+  Right-click the bunny-pig in your system tray for the menu. Everything is a
+  toggle, and every choice is remembered.
+</p>
+
+<div class="scroll">
+<table>
+  <tr><th>Menu item</th><th>What it does</th></tr>
+  <tr>
+    <td>Restore</td>
+    <td>Brings the widget back after you've minimised it.</td>
+  </tr>
+  <tr>
+    <td>Compact view</td>
+    <td>Shrinks it to a slim strip of bars. Double-clicking the widget does the same thing.</td>
+  </tr>
+  <tr>
+    <td>Show GPU% on tray icon</td>
+    <td>Replaces the tray icon with your busiest GPU's load as a number — green, amber, then red as it climbs.</td>
+  </tr>
+  <tr>
+    <td>Start with Windows</td>
+    <td>Launches VRAMHog automatically when you log in. Untick to stop.</td>
+  </tr>
+  <tr>
+    <td>Quit</td>
+    <td>Closes it properly. The <b>✕</b> on the widget does the same; the <b>–</b> just hides it to the tray.</td>
+  </tr>
+</table>
+</div>
+
+<div class="note">
+  <b>Can't find the tray icon?</b>
+  Windows 11 hides new tray icons behind the little <b>^</b> arrow. Click the
+  arrow, then <em>drag</em> the bunny-pig down onto the taskbar to keep it
+  visible. There's no way for an app to do this for you.
+</div>
+
+<h2 id="trouble">If something's not right</h2>
+
+<details>
+  <summary>It says "No NVIDIA GPU found"</summary>
+  <p>
+    VRAMHog talks to NVIDIA's driver directly. This message means that driver
+    didn't answer. Usually one of:
+  </p>
+  <ul>
+    <li>The machine has AMD or Intel graphics — not supported, sorry.</li>
+    <li>The NVIDIA driver isn't installed, or needs a reboot after an update.</li>
+    <li>You're on a laptop where the NVIDIA chip is currently powered down.
+      Opening any GPU-using app usually wakes it.</li>
+  </ul>
+</details>
+
+<details>
+  <summary>Nothing happens when I double-click it</summary>
+  <p>
+    It's probably already running — VRAMHog only allows one copy at a time, and a
+    second launch just brings the existing one back to the front. Check the tray
+    (including behind the <b>^</b> arrow). If the widget is hidden off-screen,
+    right-click the tray icon and choose <b>Restore</b>.
+  </p>
+</details>
+
+<details>
+  <summary>The process list is empty, but the GPU bars work</summary>
+  <p>
+    The per-app numbers come from Windows' own GPU performance counters. If those
+    are disabled or damaged on your machine, the summary still works but the list
+    goes quiet. Rebuild the counters from an <b>administrator</b> Command Prompt
+    and reboot:
+  </p>
+  <pre><code>lodctr /R</code></pre>
+</details>
+
+<details>
+  <summary>An app shows up as "python.exe" instead of its real name</summary>
+  <p>
+    VRAMHog recognises apps from a keyword list, and yours isn't on it yet.
+    Either <a href="https://github.com/scarylasers/VRAMHog/issues">open an issue</a>
+    naming the tool, or add it yourself — it's a one-line change in
+    <code>vramhog/process_labeler.py</code>, and pull requests are welcome.
+  </p>
+</details>
+
+<details>
+  <summary>"Start with Windows" won't stay ticked</summary>
+  <p>
+    VRAMHog adds a shortcut to your Startup folder, and something is blocking it —
+    usually a managed/work PC, or a security tool guarding that folder. You can
+    add it by hand instead: press <b>Win + R</b>, type <code>shell:startup</code>,
+    and drop a shortcut to <code>VRAMHog.exe</code> into the folder that opens.
+  </p>
+</details>
+
+<h2 id="source">Running from source</h2>
+
+<p>If you'd rather not run a downloaded executable:</p>
+
+<pre><code>git clone https://github.com/scarylasers/VRAMHog.git
+cd VRAMHog
+pip install -r requirements.txt
+python -m vramhog.main</code></pre>
+
+<p>
+  Needs Python 3.10 or newer. To get Desktop and Start Menu shortcuts that launch
+  it without a console window flashing up:
+</p>
+
+<pre><code>powershell -ExecutionPolicy Bypass -File install_shortcuts.ps1</code></pre>
+
+<h2 id="privacy">What it does and doesn't do</h2>
+
+<ul>
+  <li>It reads GPU statistics and the names of processes using the GPU. That's all.</li>
+  <li>No network connection, no telemetry, no analytics, no update check.</li>
+  <li>The only thing it writes is a small settings file at
+      <code>%APPDATA%\VRAMHog\config.json</code> holding your window position and
+      toggles — plus the Startup shortcut, if you ask for one.</li>
+  <li>Nothing is installed and nothing is added to your registry. Delete the
+      <code>.exe</code> and it's gone.</li>
+</ul>
+
+<hr>
+
+<footer>
+  <p>
+    VRAMHog is free and open source under the MIT license.<br>
+    Made by ScaryLasers.
+  </p>
+  <p>
+    <a href="https://github.com/scarylasers/VRAMHog">GitHub</a>
+    <a href="https://www.youtube.com/@scarylasers">YouTube</a>
+    <a href="https://www.twitch.tv/scarylasers">Twitch</a>
+    <a href="https://www.instagram.com/scarylasers/">Instagram</a>
+    <a href="https://www.tiktok.com/@scarylasers">TikTok</a>
+  </p>
+</footer>
+
+</div>
+</body>
+</html>

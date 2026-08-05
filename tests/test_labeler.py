@@ -1,4 +1,4 @@
-from gpu_monitor.process_labeler import match_label
+from vramhog.process_labeler import match_label
 
 
 def test_comfyui_from_cmdline():

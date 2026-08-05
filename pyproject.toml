@@ -1,0 +1,49 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vramhog"
+version = "1.0.0"
+description = "Always-on-top Windows widget showing GPU usage and which app is eating your VRAM"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "ScaryLasers" }]
+keywords = ["gpu", "vram", "nvidia", "monitor", "widget", "windows", "comfyui"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Win32 (MS Windows)",
+    "Intended Audience :: End Users/Desktop",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: Microsoft :: Windows",
+    "Programming Language :: Python :: 3",
+    "Topic :: System :: Monitoring",
+]
+dependencies = [
+    "PySide6>=6.5",
+    "nvidia-ml-py>=12.0",
+    "psutil>=5.9",
+    "pywin32>=306",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7", "pillow>=10", "pyinstaller>=6"]
+
+[project.urls]
+Homepage = "https://scarylasers.github.io/VRAMHog/"
+Source = "https://github.com/scarylasers/VRAMHog"
+Issues = "https://github.com/scarylasers/VRAMHog/issues"
+
+# gui-scripts, not scripts: launching through pythonw means no console window.
+[project.gui-scripts]
+vramhog = "vramhog.main:main"
+
+[tool.setuptools]
+packages = ["vramhog"]
+
+[tool.setuptools.package-data]
+vramhog = []
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

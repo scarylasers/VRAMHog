@@ -1,4 +1,4 @@
-from gpu_monitor.process_reader import parse_instance
+from vramhog.process_reader import parse_instance
 
 
 def test_well_formed_instance():

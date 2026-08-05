@@ -3,6 +3,13 @@ __pycache__/
 .pytest_cache/
 .venv/
 venv/
+build/
+dist/
+*.egg-info/
+
+# local scratch
 _smoke.py
 smoke.png
-iconpreview.png
+assets/iconpreview.png
+assets/_smallcheck.png
+assets/_small32.png

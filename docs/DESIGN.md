@@ -1,7 +1,10 @@
-# GPU Monitor — Design
+# VRAMHog — Design notes
 
-**Date:** 2026-05-30
-**Status:** Approved
+**Date:** 2026-05-30 · written before the tool was named VRAMHog
+
+These are the original design notes, kept because the "why" is the interesting
+part: the reasoning below is what stops a future contributor from "simplifying"
+the per-process path back to `nvidia-smi`, which cannot work on Windows.
 
 ## Goal
 
@@ -10,12 +13,12 @@ GPUs while many processes (ComfyUI, AnimateDiff, Ollama, etc.) compete for them.
 live per-GPU usage **and** per-process VRAM attribution so the user can answer "what's
 hogging GPU 0 right now?" at a glance. Minimizes to the system tray.
 
-## Target hardware (verified live)
+## Development hardware
 
-| Idx | GPU | VRAM | PCI bus | Counter LUID (low) |
-|----|-----|------|---------|--------------------|
-| 0 | NVIDIA GeForce RTX 4080 SUPER | 16 GB | `0000:01:00.0` | `0x00289c46` |
-| 1 | NVIDIA GeForce GTX 1660 Ti | 6 GB | `0000:06:00.0` | `0x0025bc3c` |
+Designed and validated against a two-GPU Windows box (an RTX 4080 SUPER and a
+GTX 1660 Ti). Nothing about either card is special-cased — the GPU list, the
+LUIDs and the counter instances are all enumerated at runtime — but a two-GPU
+machine is what made the per-process attribution problem worth solving.
 
 ## Key technical findings (validated against the live system before design lock)
 
@@ -40,20 +43,20 @@ spawning `nvidia-smi`/`Get-Counter` per tick.
 
 Five focused units. Reader units have no Qt knowledge and are unit-testable.
 
-### 1. `gpu_monitor/gpu_reader.py` — per-GPU summary (NVML)
+### 1. `vramhog/gpu_reader.py` — per-GPU summary (NVML)
 - `init()` / `shutdown()` wrap `nvmlInit`/`nvmlShutdown`.
 - `read() -> list[GpuSummary]` where `GpuSummary` has: `index, name, util_pct,
   mem_used, mem_total, temp_c, power_w`.
 - On NVML failure returns `[]` and sets an `available=False` flag the UI can show as a
   clear "NVML unavailable" state rather than crashing.
 
-### 2. `gpu_monitor/gpu_map.py` — LUID low → GPU index
+### 2. `vramhog/gpu_map.py` — LUID low → GPU index
 - `build_luid_map(gpu_names: list[str]) -> dict[int, int]` reads the DirectX registry,
   parses `AdapterLuid` (DWORD) + `Description`, and maps `luid_low → gpu_index` by
   matching `Description` to the NVML names. Stale registry entries are harmless.
 - Pure logic given an injectable registry-reader, so it is unit-testable.
 
-### 3. `gpu_monitor/process_reader.py` — per-process VRAM (win32pdh)
+### 3. `vramhog/process_reader.py` — per-process VRAM (win32pdh)
 - Opens a PDH query once, expands `\GPU Process Memory(*)\Dedicated Usage`.
 - `read() -> dict[int, list[ProcVram]]` keyed by GPU index, each `ProcVram` =
   `{pid, mem_bytes}`. Instance-name parsing (`pid_…_luid_…`) is a pure helper
@@ -62,14 +65,14 @@ Five focused units. Reader units have no Qt knowledge and are unit-testable.
 - Re-expands the wildcard each tick so newly started processes appear; degrades to an
   empty dict on PDH error (UI then shows summary only).
 
-### 4. `gpu_monitor/process_labeler.py` — PID → friendly label (psutil)
+### 4. `vramhog/process_labeler.py` — PID → friendly label (psutil)
 - `label(pid) -> str`: read `psutil.Process(pid)` name + cmdline, match a keyword map
   (`comfyui→ComfyUI`, `animatediff→AnimateDiff`, `ollama→Ollama`, `a1111/stable-diffusion`,
   etc.). Fallback: `"<exe> (<pid>)"`. Pure matching logic (`match_label(name, cmdline)`)
   is unit-tested; the psutil lookup and a per-PID cache wrap it.
 - Keyword map lives in a module-level dict that is trivial to extend.
 
-### 5. `gpu_monitor/widget.py` + `gpu_monitor/main.py` — UI
+### 5. `vramhog/widget.py` + `vramhog/main.py` — UI
 - Frameless (`FramelessWindowHint`) + `WindowStaysOnTopHint`, dark, compact.
 - One card per GPU: name, temp/power on the right; a util bar (% ) and a VRAM bar
   (used / total GB); below, the top ~3 processes on that GPU by VRAM with their labels.
@@ -78,7 +81,7 @@ Five focused units. Reader units have no Qt knowledge and are unit-testable.
   moves the window.
 - A `QSystemTrayIcon` with Restore / Quit; clicking the tray icon restores.
 - A `QTimer` at **2000 ms** drives refresh: calls the three readers, merges, repaints.
-- Window position persisted to `%APPDATA%/gpu-monitor/config.json` (also holds the
+- Window position persisted to `%APPDATA%/VRAMHog/config.json` (also holds the
   refresh interval so it can be tuned without a code change).
 
 ## Data flow (per tick)
@@ -115,27 +118,27 @@ confirm rendering.
 
 ## Out of scope (YAGNI)
 
-History graphs/sparklines, alerting, multi-machine, fan/clock/PCIe detail. The config
-file leaves room to add a refresh-interval tweak without code changes; everything else
-is deferred.
+Alerting, multi-machine, fan/clock/PCIe detail. The config file leaves room to add a
+refresh-interval tweak without code changes; everything else is deferred.
+
+*(Sparklines were on this list and shipped anyway — a 60-sample deque turned out to be
+cheaper than the rule against it.)*
 
 ## Project layout
 
 ```
-C:\Projects\PycharmProjects\gpu-monitor\
-  gpu_monitor\
-    __init__.py
-    gpu_reader.py
-    gpu_map.py
-    process_reader.py
-    process_labeler.py
-    widget.py
-    main.py
-  tests\
-    test_parse_instance.py
-    test_luid_map.py
-    test_labeler.py
-  requirements.txt
-  README.md
-  docs\superpowers\specs\2026-05-30-gpu-monitor-design.md
+vramhog/
+  __init__.py
+  gpu_reader.py       NVML per-GPU summary
+  gpu_map.py          LUID low -> GPU index, via the DirectX registry
+  process_reader.py   per-process VRAM + util, via win32pdh
+  process_labeler.py  PID -> friendly name, via psutil
+  widget.py           the PySide6 UI
+  autostart.py        Start-with-Windows shortcut management
+  main.py             config, single-instance guard, entry point
+tests/                pure-logic tests; no GPU required
+assets/make_icon.py   generates assets/vramhog.ico and docs/logo.png
+launcher.py           PyInstaller entry shim (see its docstring)
+VRAMHog.spec          one-file build definition
+build_exe.ps1         icon -> tests -> build -> smoke test -> SHA-256
 ```

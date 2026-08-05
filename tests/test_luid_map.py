@@ -1,4 +1,4 @@
-from gpu_monitor.gpu_map import build_luid_map
+from vramhog.gpu_map import build_luid_map
 
 NAMES = ["NVIDIA GeForce RTX 4080 SUPER", "NVIDIA GeForce GTX 1660 Ti"]
 

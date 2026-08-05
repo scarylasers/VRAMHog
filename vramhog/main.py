@@ -1,6 +1,6 @@
 ﻿"""Entry point. Loads config, shows the widget, persists window position.
 
-`python -m gpu_monitor.main --once` prints a single merged snapshot to stdout
+`python -m vramhog.main --once` prints a single merged snapshot to stdout
 (no GUI) -- used for self-testing the data pipeline.
 """
 
@@ -13,23 +13,37 @@ import sys
 import time
 from pathlib import Path
 
+from . import APP_NAME, __version__
+
 GB = 1024 ** 3
 
 DEFAULTS = {"x": 80, "y": 80, "interval_ms": 2000, "compact": False, "tray_percent": True}
 
 # Per-user local-socket name used to enforce a single running instance.
-SINGLETON_NAME = "gpu-monitor-singleton-v1"
+SINGLETON_NAME = "vramhog-singleton-v1"
+
+# Pre-1.0 name; settings are carried over on first run so an in-place upgrade
+# keeps the user's window position.
+LEGACY_CONFIG_DIR = "gpu-monitor"
 
 
 def config_path() -> Path:
     base = os.environ.get("APPDATA") or str(Path.home())
-    return Path(base) / "gpu-monitor" / "config.json"
+    return Path(base) / APP_NAME / "config.json"
+
+
+def _legacy_config_path() -> Path:
+    base = os.environ.get("APPDATA") or str(Path.home())
+    return Path(base) / LEGACY_CONFIG_DIR / "config.json"
 
 
 def load_config() -> dict:
     cfg = dict(DEFAULTS)
+    path = config_path()
+    if not path.exists() and _legacy_config_path().exists():
+        path = _legacy_config_path()
     try:
-        cfg.update(json.loads(config_path().read_text(encoding="utf-8")))
+        cfg.update(json.loads(path.read_text(encoding="utf-8")))
     except (OSError, ValueError):
         pass
     return cfg
@@ -53,7 +67,8 @@ def run_once() -> int:
 
     reader = GpuReader()
     if not reader.init():
-        print(f"NVML unavailable: {reader.error}")
+        print(f"No NVIDIA GPU data available: {reader.error}")
+        print("This tool needs an NVIDIA GPU with the official driver installed.")
         return 1
     luid_map = build_luid_map(reader.names())
     pairs = ", ".join(f"0x{k:x}:{v}" for k, v in luid_map.items())
@@ -85,8 +100,14 @@ def run_once() -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Lightweight GPU monitor")
+    parser = argparse.ArgumentParser(
+        prog=APP_NAME.lower(),
+        description=f"{APP_NAME} - always-on-top GPU and per-process VRAM widget",
+    )
     parser.add_argument("--once", action="store_true", help="print one snapshot and exit")
+    parser.add_argument(
+        "--version", action="version", version=f"{APP_NAME} {__version__}"
+    )
     args = parser.parse_args()
 
     if args.once:
@@ -94,10 +115,14 @@ def main() -> int:
 
     from PySide6.QtWidgets import QApplication
     from PySide6.QtNetwork import QLocalServer, QLocalSocket
-    from .widget import MonitorWidget
+    from .widget import MonitorWidget, app_icon
 
     cfg = load_config()
     app = QApplication(sys.argv)
+    app.setApplicationName(APP_NAME)
+    app.setApplicationDisplayName(APP_NAME)
+    app.setApplicationVersion(__version__)
+    app.setWindowIcon(app_icon())
     app.setQuitOnLastWindowClosed(False)  # closing the window -> tray, not exit
 
     # Single instance: if one is already running, tell it to show itself and exit.
