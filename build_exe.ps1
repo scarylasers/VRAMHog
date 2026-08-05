@@ -36,6 +36,16 @@ try {
     # missing hidden imports, an entry script that breaks relative imports, a
     # data file that didn't get bundled. All of those show up as "launches, then
     # dies", so launch it and check it is still alive a few seconds later.
+    # VRAMHog is single-instance: a second launch hands off to the running copy
+    # and exits 0. If a source build is already running, the smoke test below
+    # would read that clean exit as a crash. Catch it here with a clear message.
+    $running = Get-CimInstance Win32_Process -Filter "Name like 'python%'" |
+        Where-Object { $_.CommandLine -like "*vramhog*" }
+    if ($running) {
+        throw "A source copy of VRAMHog is already running (PID $($running.ProcessId)). " +
+              "Stop it first -- the smoke test cannot tell its handoff from a crash."
+    }
+
     Write-Output "smoke test: launching the exe..."
     $proc = Start-Process $exe -PassThru
     Start-Sleep -Seconds 12

@@ -91,13 +91,25 @@ def main() -> None:
 
     root = Path(__file__).resolve().parent.parent
     sizes = [16, 24, 32, 48, 64, 128, 256]
-    imgs = [render(n) for n in sizes]
+    imgs = {n: render(n) for n in sizes}
 
     ico = root / "assets" / "vramhog.ico"
-    imgs[0].save(
-        ico, format="ICO", sizes=[(n, n) for n in sizes], append_images=imgs[1:]
+    # Save from the LARGEST frame. Pillow silently discards any requested size
+    # bigger than the image it is called on, so saving from the 16px frame
+    # yields a single-frame 16px .ico -- which still "works" everywhere, just
+    # blurrily. Hence the verification below.
+    largest = imgs[max(sizes)]
+    largest.save(
+        ico,
+        format="ICO",
+        sizes=[(n, n) for n in sizes],
+        append_images=[imgs[n] for n in sizes if n != max(sizes)],
     )
-    print("wrote", ico)
+
+    written = sorted(n for n, _ in Image.open(ico).ico.sizes())
+    if written != sizes:
+        raise SystemExit(f"ICO is missing sizes: wrote {written}, wanted {sizes}")
+    print("wrote", ico, f"({len(written)} sizes: {written})")
 
     logo = root / "docs" / "logo.png"
     logo.parent.mkdir(parents=True, exist_ok=True)
