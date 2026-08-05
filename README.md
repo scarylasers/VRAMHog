@@ -47,6 +47,16 @@ double-click it. No installer, no Python, nothing written to your registry.
 The app is not code-signed, so Windows SmartScreen will warn you the first time.
 [Here's how to get past it, and how to verify the download first.](https://scarylasers.github.io/VRAMHog/#smartscreen)
 
+**Verify your download** — `VRAMHog.exe` v1.0.0 should hash to:
+
+```
+6ab70df03afdb8fbba2201553ad503a89a1de5de361aaa809b8d27ffefeabcd5
+```
+
+```powershell
+Get-FileHash .\VRAMHog.exe -Algorithm SHA256
+```
+
 To start it automatically with Windows: right-click the tray icon → **Start with
 Windows**.
 

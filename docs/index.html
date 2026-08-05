@@ -265,11 +265,13 @@
     PyInstaller-built app on principle; that's a known false positive pattern.)
   </li>
   <li>
-    <b>Check the fingerprint.</b> Every release lists a SHA-256 hash. Compare it
-    against your download in PowerShell:
+    <b>Check the fingerprint.</b> Run this in PowerShell, in the folder you saved
+    the file to:
     <pre><code>Get-FileHash .\VRAMHog.exe -Algorithm SHA256</code></pre>
-    If it matches the hash on the release page, the file you have is byte-for-byte
-    the file that was published.
+    For <b>v1.0.0</b> it should print:
+    <pre><code>6ab70df03afdb8fbba2201553ad503a89a1de5de361aaa809b8d27ffefeabcd5</code></pre>
+    If it matches, the file you have is byte-for-byte the file that was
+    published. If it doesn't, don't run it.
   </li>
 </ul>
 <p>
