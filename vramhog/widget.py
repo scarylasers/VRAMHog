@@ -36,15 +36,25 @@ CARD_BG = "#1c1f27"
 FG = "#e6e8ee"
 DIM = "#8b90a0"
 TRACK = "#2a2e38"
+ACCENT = "#f5709e"  # the splash pink, reused for the app name
+
+# Ink used for text sitting ON a filled bar. The pinks are light enough that
+# white-on-pink is unreadable, so the bar label is drawn twice, clipped: light
+# over the dark track, this dark ink over the fill. See Bar.paintEvent.
+INK_ON_FILL = "#2a1119"
 
 
 def _bar_color(frac: float) -> str:
-    """Green -> amber -> red as a bar fills."""
+    """Soft pink -> hot pink -> red as a bar fills.
+
+    Load is still readable at a glance from colour alone; it just runs through
+    the brand palette rather than the usual green/amber/red.
+    """
     if frac < 0.6:
-        return "#3fb950"
+        return "#f7a0b8"
     if frac < 0.85:
-        return "#d29922"
-    return "#f85149"
+        return "#f5709e"
+    return "#e8384f"
 
 
 class Bar(QWidget):
@@ -70,15 +80,27 @@ class Bar(QWidget):
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(TRACK))
         p.drawRoundedRect(r, radius, radius)
+        fill = None
         if self._frac > 0:
             fill = r.adjusted(0, 0, -(int(r.width() * (1 - self._frac))), 0)
             p.setBrush(QColor(_bar_color(self._frac)))
             p.drawRoundedRect(fill, radius, radius)
-        p.setPen(QColor(FG))
+
         f = QFont("Segoe UI", 8)
         f.setBold(True)
         p.setFont(f)
-        p.drawText(r.adjusted(8, 0, -8, 0), Qt.AlignVCenter | Qt.AlignLeft, self._text)
+        text_rect = r.adjusted(8, 0, -8, 0)
+        flags = Qt.AlignVCenter | Qt.AlignLeft
+
+        # Draw the label twice, clipped, so it stays legible whichever side of
+        # the fill boundary each glyph lands on.
+        p.setPen(QColor(FG))
+        p.drawText(text_rect, flags, self._text)
+        if fill is not None:
+            p.setClipRect(fill)
+            p.setPen(QColor(INK_ON_FILL))
+            p.drawText(text_rect, flags, self._text)
+            p.setClipping(False)
         p.end()
 
 
@@ -246,8 +268,15 @@ def app_icon() -> QIcon:
 make_icon = app_icon
 
 
+# Tray-number palette: the logo's pink, with a deep red numeral. Deep rather
+# than bright red because at 16px on a light pink field, a bright red loses
+# too much contrast to read at a glance.
+TRAY_BG = QColor("#f7a0b8")
+TRAY_FG = QColor("#b3122c")
+
+
 def render_util_icon(pct: int) -> QIcon:
-    """Render a utilization percentage as a tray icon (color-coded number)."""
+    """Render a utilization percentage as a tray icon: red number on pink."""
     pct = max(0, min(100, int(pct)))
     pix = QPixmap(64, 64)
     pix.fill(Qt.transparent)
@@ -255,14 +284,14 @@ def render_util_icon(pct: int) -> QIcon:
     p.setRenderHint(QPainter.Antialiasing)
     p.setRenderHint(QPainter.TextAntialiasing)
     p.setPen(Qt.NoPen)
-    p.setBrush(QColor(19, 21, 26, 210))  # dark rounded backing for contrast
+    p.setBrush(TRAY_BG)
     p.drawRoundedRect(1, 1, 62, 62, 16, 16)
     txt = str(pct)
     f = QFont("Segoe UI")
     f.setBold(True)
-    f.setPixelSize(38 if len(txt) < 3 else 30)  # shrink for "100"
+    f.setPixelSize(40 if len(txt) < 3 else 31)  # shrink for "100"
     p.setFont(f)
-    p.setPen(QColor(_bar_color(pct / 100.0)))
+    p.setPen(TRAY_FG)
     p.drawText(pix.rect(), Qt.AlignCenter, txt)
     p.end()
     return QIcon(pix)
@@ -277,11 +306,15 @@ class MonitorWidget(QWidget):
         on_compact=None,
         tray_percent: bool = True,
         on_tray_percent=None,
+        splash: bool = True,
+        on_splash=None,
     ) -> None:
         super().__init__()
         self._on_move = on_move
         self._on_compact = on_compact
         self._on_tray_percent = on_tray_percent
+        self._on_splash = on_splash
+        self.splash_enabled = splash
         self.compact = compact
         self.tray_percent = tray_percent
         self._drag_offset: QPoint | None = None
@@ -319,8 +352,14 @@ class MonitorWidget(QWidget):
         title.setObjectName("titlebar")
         tl = QHBoxLayout(title)
         tl.setContentsMargins(10, 4, 6, 4)
-        name = QLabel(f" {APP_NAME}")
-        name.setStyleSheet(f"color:{FG}; font-weight:600;")
+        # The window is frameless, so Windows draws no titlebar and no window
+        # icon. Put the logo in our own title strip instead -- setWindowIcon
+        # alone has no surface to appear on here.
+        logo = QLabel()
+        logo.setPixmap(app_icon().pixmap(16, 16))
+        logo.setFixedWidth(20)
+        name = QLabel(APP_NAME)
+        name.setStyleSheet(f"color:{ACCENT}; font-weight:700;")
         self.status = QLabel("")
         self.status.setStyleSheet(f"color:{DIM};")
         btn_min = QPushButton("–")
@@ -330,6 +369,7 @@ class MonitorWidget(QWidget):
             b.setCursor(Qt.PointingHandCursor)
         btn_min.clicked.connect(self.hide_to_tray)
         btn_close.clicked.connect(QApplication.quit)
+        tl.addWidget(logo)
         tl.addWidget(name)
         tl.addWidget(self.status)
         tl.addStretch()
@@ -383,21 +423,31 @@ class MonitorWidget(QWidget):
         self.act_tray_pct.setChecked(self.tray_percent)
         self.act_autostart = QAction("Start with Windows", self, checkable=True)
         self.act_autostart.setChecked(autostart.is_enabled())
+        self.act_splash = QAction("Show splash on start", self, checkable=True)
+        self.act_splash.setChecked(self.splash_enabled)
         act_quit = QAction("Quit", self)
         act_show.triggered.connect(self.restore)
         self.act_compact.toggled.connect(self.set_compact)
         self.act_tray_pct.toggled.connect(self.set_tray_percent)
         self.act_autostart.toggled.connect(self.set_autostart)
+        self.act_splash.toggled.connect(self.set_splash)
         act_quit.triggered.connect(QApplication.quit)
         menu.addAction(act_show)
         menu.addAction(self.act_compact)
         menu.addAction(self.act_tray_pct)
         menu.addAction(self.act_autostart)
+        menu.addAction(self.act_splash)
         menu.addSeparator()
         menu.addAction(act_quit)
         self.tray.setContextMenu(menu)
         self.tray.activated.connect(self._tray_activated)
         self.tray.show()
+
+    def set_splash(self, enabled: bool) -> None:
+        """Toggle the start-up splash. Takes effect on the next launch."""
+        self.splash_enabled = bool(enabled)
+        if self._on_splash:
+            self._on_splash(self.splash_enabled)
 
     def set_autostart(self, enabled: bool) -> None:
         """Create/remove the Startup shortcut, then reflect what actually happened.

@@ -30,8 +30,9 @@ VRAMHog does, in a strip you can leave on screen while you work.
 - **Per process** — the top apps on *each* GPU, with their VRAM and their GPU
   utilization, labelled properly (`ComfyUI`, `Ollama`, `Blender`) instead of a
   wall of identical `python.exe` entries.
-- **Live % on the tray icon** — the busiest GPU's utilization as a colour-coded
-  number, so it's readable even with the widget hidden.
+- **Live % on the tray icon** — the busiest GPU's utilization as a red number on
+  pink, readable even with the widget hidden.
+- **A splash on start**, which you can turn off from the tray menu.
 - **Compact view** — a slim ~400×50 bar strip. Double-click the widget to toggle.
 - Minimises to the tray. Drag it anywhere; it remembers where you put it.
 
@@ -97,7 +98,13 @@ Windows. [`docs/DESIGN.md`](docs/DESIGN.md) has the full reasoning.
 Settings live in `%APPDATA%\VRAMHog\config.json`:
 
 ```json
-{ "x": 80, "y": 80, "interval_ms": 2000, "compact": false, "tray_percent": true }
+{
+  "x": 80, "y": 80,
+  "interval_ms": 2000,
+  "compact": false,
+  "tray_percent": true,
+  "splash": true
+}
 ```
 
 Lower `interval_ms` for snappier updates; raise it to reduce overhead. Everything

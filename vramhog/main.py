@@ -17,7 +17,14 @@ from . import APP_NAME, __version__
 
 GB = 1024 ** 3
 
-DEFAULTS = {"x": 80, "y": 80, "interval_ms": 2000, "compact": False, "tray_percent": True}
+DEFAULTS = {
+    "x": 80,
+    "y": 80,
+    "interval_ms": 2000,
+    "compact": False,
+    "tray_percent": True,
+    "splash": True,
+}
 
 # Per-user local-socket name used to enforce a single running instance.
 SINGLETON_NAME = "vramhog-singleton-v1"
@@ -152,6 +159,20 @@ def main() -> int:
         cfg["tray_percent"] = enabled
         save_config(cfg)
 
+    def on_splash(enabled: bool) -> None:
+        cfg["splash"] = enabled
+        save_config(cfg)
+
+    # Splash first, so something is on screen while NVML and the PDH counters
+    # initialise -- that wait is most noticeable in the frozen build, which has
+    # to unpack itself before any of this runs.
+    splash = None
+    if bool(cfg.get("splash", True)):
+        from .splash import Splash
+
+        splash = Splash()
+        splash.start()
+
     w = MonitorWidget(
         interval_ms=int(cfg["interval_ms"]),
         on_move=on_move,
@@ -159,9 +180,14 @@ def main() -> int:
         on_compact=on_compact,
         tray_percent=bool(cfg.get("tray_percent", True)),
         on_tray_percent=on_tray_percent,
+        splash=bool(cfg.get("splash", True)),
+        on_splash=on_splash,
     )
     w.move(int(cfg["x"]), int(cfg["y"]))
-    w.show()
+    if splash is not None:
+        splash.finish(w.show)  # reveal the widget as the splash goes away
+    else:
+        w.show()
 
     def on_second_launch() -> None:
         conn = server.nextPendingConnection()
