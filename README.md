@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>A tiny always-on-top widget that shows which app is eating your VRAM.</b><br>
-  Windows · NVIDIA · MIT licensed
+  Windows · NVIDIA · GPL-3.0
 </p>
 
 <p align="center">
@@ -153,4 +153,9 @@ inputs, so the parsing logic can be worked on without a GPU present.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+**GPL-3.0** — see [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md).
+
+Use it, fork it, build on it. If you distribute your version — free or paid —
+you have to publish its source under the same licence, so nobody can take
+VRAMHog closed-source. The name and the artwork stay mine; give your fork its
+own.
